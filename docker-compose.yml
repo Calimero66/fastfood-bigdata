@@ -62,7 +62,9 @@ services:
       - "127.0.0.1:8082:8081"
 
   minio:
-    image: minio/minio:latest
+    build: &minio-build
+      context: .
+      dockerfile: Dockerfile.minio
     hostname: minio
     command: server /data --console-address :9001
     environment:
@@ -75,13 +77,21 @@ services:
       - minio-data:/data
 
   minio-init:
-    image: minio/mc:latest
+    build: *minio-build
     depends_on: [minio]
+    volumes:
+      - ./data:/seed:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
         until mc alias set local http://minio:9000 fastfoodadmin fastfood-local-storage; do sleep 2; done
-        mc mb --ignore-existing local/lake
+        mc mb --ignore-existing local/lake || exit 1
+        if [ -f /seed/orders_history.jsonl ]; then
+          mc cp /seed/orders_history.jsonl local/lake/bronze/history/orders_history.jsonl || exit 1
+        fi
+        if [ -f /seed/restaurants.json ]; then
+          mc cp /seed/restaurants.json local/lake/reference/restaurants.json || exit 1
+        fi
 
   jupyter:
     build:
@@ -98,7 +108,7 @@ services:
     environment:
       PYSPARK_PYTHON: python3
       PYSPARK_DRIVER_PYTHON: python3
-      PYTHONPATH: /opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
+      PYTHONPATH: /workspace:/opt/spark/python:/opt/spark/python/lib/py4j-0.10.9.7-src.zip
     volumes:
       - .:/workspace
     working_dir: /workspace
